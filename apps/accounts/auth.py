@@ -2,6 +2,7 @@
 
 import logging
 
+from django.conf import settings
 from django.http import JsonResponse
 
 from apps.core.request_context import get_request_id
@@ -34,7 +35,7 @@ def lockout_response(request, credentials=None, *args, **kwargs):
         },
     )
 
-    return JsonResponse(
+    response = JsonResponse(
         {
             "code": "too_many_attempts",
             "message": (
@@ -46,3 +47,8 @@ def lockout_response(request, credentials=None, *args, **kwargs):
         },
         status=429,
     )
+    # Without this the frontend's rate-limit message falls back to a vague
+    # "wait a moment" — misleading for a cooloff this long (docs/design-
+    # system.md's own 429 pattern is a countdown from this exact header).
+    response["Retry-After"] = str(int(settings.AXES_COOLOFF_TIME * 3600))
+    return response

@@ -226,6 +226,9 @@ class TestStructuredSecurityLogging:
         payload = json.loads(response.content)
         assert set(payload) == _ENVELOPE_KEYS
         assert payload["code"] == "too_many_attempts"
+        # Without this the frontend's rate-limit message falls back to a vague
+        # "wait a moment" instead of a specific wait time (BUG: was missing).
+        assert response["Retry-After"] == "900"
         rec = _security_records(caplog)[-1]
         assert getattr(rec, "event", None) == "axes_lockout"
         assert getattr(rec, "code", None) == "too_many_attempts"
