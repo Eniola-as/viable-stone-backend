@@ -276,3 +276,37 @@ class TestReturnsReadApi:
         assert detail["total"] == "2000.00"
         assert len(detail["items"]) == 1
         assert detail["items"][0]["unit_price_snapshot"] == "1000.00"
+
+    def test_employee_return_view_never_exposes_unit_cost(
+        self, login_as, branch, owner
+    ):
+        """SaleReturnViewSet has no owner/employee serializer split (unlike
+        SaleReadSerializer.get_items()) — cost must never reach a cashier who
+        can see their own return via list or retrieve."""
+        sale, _v, item = _completed_sale(
+            branch, owner, price="1000.00", cost="600.00", qty=3
+        )
+        cashier = sale.cashier
+        rid = _submit(login_as(cashier), sale, item, 2).json()["id"]
+        login_as(owner).post(
+            f"{APPROVALS}/{rid}/approve/",
+            {
+                "lines": [
+                    {
+                        "sale_item": str(item.id),
+                        "quantity": 2,
+                        "condition": "RESELLABLE",
+                    }
+                ],
+                "refunds": [{"method": "CASH", "amount": "2000.00"}],
+            },
+            format="json",
+        )
+        cashier_client = login_as(cashier)
+        list_body = cashier_client.get(RETURNS).json()
+        assert list_body["count"] == 1
+        return_id = list_body["results"][0]["id"]
+        detail = cashier_client.get(f"{RETURNS}{return_id}/").json()
+
+        assert "unit_cost_snapshot" not in list_body["results"][0]["items"][0]
+        assert "unit_cost_snapshot" not in detail["items"][0]

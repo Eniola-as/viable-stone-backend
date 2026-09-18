@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.core.serializers import (
@@ -114,6 +115,8 @@ class RefundReadSerializer(ControlCharSafeModelSerializer):
 
 
 class SaleReturnItemReadSerializer(ControlCharSafeModelSerializer):
+    """Cashier-safe: snapshots and price, never cost."""
+
     sku = serializers.CharField(
         source="original_sale_item.sku_snapshot", read_only=True
     )
@@ -131,14 +134,19 @@ class SaleReturnItemReadSerializer(ControlCharSafeModelSerializer):
             "quantity",
             "condition",
             "unit_price_snapshot",
-            "unit_cost_snapshot",
             "line_total",
         ]
         read_only_fields = fields
 
 
+class SaleReturnItemOwnerSerializer(SaleReturnItemReadSerializer):
+    class Meta(SaleReturnItemReadSerializer.Meta):
+        fields = [*SaleReturnItemReadSerializer.Meta.fields, "unit_cost_snapshot"]
+        read_only_fields = fields
+
+
 class SaleReturnReadSerializer(ControlCharSafeModelSerializer):
-    items = SaleReturnItemReadSerializer(many=True, read_only=True)
+    items = serializers.SerializerMethodField()
     refunds = RefundReadSerializer(many=True, read_only=True)
 
     class Meta:
@@ -157,3 +165,13 @@ class SaleReturnReadSerializer(ControlCharSafeModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+    @extend_schema_field(SaleReturnItemOwnerSerializer(many=True))
+    def get_items(self, sale_return):
+        user = self.context["request"].user
+        serializer_cls = (
+            SaleReturnItemOwnerSerializer
+            if getattr(user, "is_owner", False)
+            else SaleReturnItemReadSerializer
+        )
+        return serializer_cls(sale_return.items.all(), many=True).data
