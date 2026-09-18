@@ -1344,6 +1344,20 @@ paths:
           nothing here unless ``tech_admin_sees_all`` is set on the view.
       summary: List expenses (owner)
       parameters:
+      - name: date_from
+        required: false
+        in: query
+        description: Only expenses on or after this date (inclusive).
+        schema:
+          type: string
+          format: date
+      - name: date_to
+        required: false
+        in: query
+        description: Only expenses on or before this date (inclusive).
+        schema:
+          type: string
+          format: date
       - name: ordering
         required: false
         in: query
@@ -1640,7 +1654,10 @@ paths:
   /api/v1/inventory/:
     get:
       operationId: inventory_list
-      description: Branch stock. Cashiers see quantity + price; owner also sees cost.
+      description: Branch stock. Cashiers see quantity + selling price; an owner also
+        sees weighted-average cost and stock value. `?search=` matches the variant
+        SKU and product name; `?ordering=` accepts `quantity` / `variant__sku` (prefix
+        `-` to reverse), default `variant__sku`.
       summary: Current stock balances
       parameters:
       - name: ordering
@@ -1715,7 +1732,8 @@ paths:
       operationId: inventory_low_stock_retrieve
       description: Branch balances at or below each variant's low-stock level. Paginated.
         Cashiers get quantity + price; an owner also gets cost fields at runtime (the
-        schema documents the guaranteed subset).
+        schema documents the guaranteed subset). `?search=` / `?ordering=` behave
+        as on the list.
       summary: Low-stock balances (paginated)
       parameters:
       - name: ordering
@@ -3653,6 +3671,16 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - name: period
+        required: false
+        in: query
+        description: Only sales created in this named range (Africa/Lagos day boundaries).
+        schema:
+          type: string
+          enum:
+          - today
+          - week
+          - month
       - name: search
         required: false
         in: query
@@ -5566,7 +5594,8 @@ components:
       - variant_sku
     InventoryBalanceOwner:
       type: object
-      description: 'Owner view: adds weighted-average cost and stock value.'
+      description: 'Owner view: selling price plus weighted-average cost and stock
+        value.'
       properties:
         id:
           type: string
@@ -5587,6 +5616,12 @@ components:
           readOnly: true
         quantity:
           type: integer
+          readOnly: true
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,16}(?:\.\d{0,2})?$
+          nullable: true
           readOnly: true
         average_unit_cost:
           type: string
@@ -5620,6 +5655,7 @@ components:
       - is_low
       - last_restocked_at
       - low_stock_level
+      - price
       - product_name
       - quantity
       - stock_value
@@ -8893,8 +8929,9 @@ components:
         * `PARTIALLY_RETURNED` - Partially returned
         * `RETURNED` - Returned
         * `CANCELLED` - Cancelled
-    SaleReturnItemRead:
+    SaleReturnItemOwner:
       type: object
+      description: 'Cashier-safe: snapshots and price, never cost.'
       properties:
         id:
           type: string
@@ -8922,12 +8959,12 @@ components:
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
           readOnly: true
-        unit_cost_snapshot:
+        line_total:
           type: string
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
           readOnly: true
-        line_total:
+        unit_cost_snapshot:
           type: string
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
@@ -8982,7 +9019,7 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/SaleReturnItemRead'
+            $ref: '#/components/schemas/SaleReturnItemOwner'
           readOnly: true
         refunds:
           type: array
@@ -9266,6 +9303,10 @@ components:
           format: uuid
           readOnly: true
           nullable: true
+        created_by_username:
+          type: string
+          readOnly: true
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -9273,6 +9314,7 @@ components:
       required:
       - created_at
       - created_by
+      - created_by_username
       - id
       - movement_type
       - quantity_delta

@@ -1257,3 +1257,30 @@ report 112, 0 skipped:
     pre-commit is a nice-to-have with an accepted fallback — not worth the
     compare/persist split + extra surface right now. Revisit if it proves
     painful in use.
+
+- 2026-09-07: **G26 — inventory list search + owner sell price** (frontend
+  report "inventory search does nothing"; both halves verified against the
+  code and the generated schema).
+  * **G26.1 — `?search=` / `?ordering=` on `GET /api/v1/inventory/` now work.**
+    `openapi.yml` advertised both (global `DEFAULT_FILTER_BACKENDS` =
+    SearchFilter + OrderingFilter) but `InventoryViewSet` set no
+    `search_fields` / `ordering_fields`, so `?search=` was a silent no-op —
+    same schema/runtime mismatch as G3 / G20 / G21. Added
+    `filter_backends` (explicit), `search_fields =
+    [variant__sku, variant__product__name]`, `ordering_fields =
+    [quantity, variant__sku]`, default `ordering = [variant__sku]`. The
+    `low-stock` action now calls `self.filter_queryset(...)` too so its
+    (already-advertised) `?search=` / `?ordering=` are honoured consistently.
+    Additive, branch-scoping unchanged.
+  * **G26.2 — owner sees the selling price.** `InventoryBalanceEmployeeSerializer`
+    exposed `price` (via `current_price`) but `InventoryBalanceOwnerSerializer`
+    did not — an owner saw cost + stock value but not the sell price. Moved
+    `price` / `get_price` to the shared `_BaseBalanceSerializer`; the owner
+    serializer's `fields` gains `price` (also on its opening-stock / restock
+    `201` responses). `null` when no active price.
+  * **No path / method / operationId change** — `InventoryBalanceOwner` gains a
+    `price` property; `openapi_contract_snapshot.json` unchanged; `openapi.yml`
+    regenerated (`--fail-on-warn` clean, byte-stable). Tests:
+    `test_api.py::TestInventorySearchAndOrdering` (4) + `price` assertion added
+    to `test_owner_inventory_shows_cost_and_selling_price`. Full suite 928
+    passed / 5 skipped.
