@@ -13,11 +13,49 @@ from __future__ import annotations
 from rest_framework import serializers
 from rest_framework.filters import BaseFilterBackend
 
+from apps.finance.services.reports import resolve_range
 from apps.sales.models import ApprovalStatus, ApprovalType, OfflineSyncOutcome
 
 _APPROVAL_STATUSES = [c[0] for c in ApprovalStatus.choices]
 _APPROVAL_TYPES = [c[0] for c in ApprovalType.choices]
 _SYNC_OUTCOMES = [c[0] for c in OfflineSyncOutcome.choices]
+_SALE_PERIODS = ["today", "week", "month"]
+
+
+class _SalePeriodParams(serializers.Serializer):
+    period = serializers.ChoiceField(choices=_SALE_PERIODS, required=False)
+
+
+class SalePeriodFilterBackend(BaseFilterBackend):
+    """``?period=today|week|month`` on ``created_at`` — the same named-range
+    resolution reports use (Africa/Lagos day boundaries), so "today" means the
+    same thing everywhere in the app. Backs the cashier dashboard's "My
+    sales" tile, which has no profit report to read a period from."""
+
+    def filter_queryset(self, request, queryset, view):
+        params = _SalePeriodParams(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        if getattr(view, "action", None) != "list":
+            return queryset
+        period = params.validated_data.get("period")
+        if period is None:
+            return queryset
+        start, end = resolve_range(period)
+        return queryset.filter(created_at__gte=start, created_at__lt=end)
+
+    def get_schema_operation_parameters(self, view):
+        return [
+            {
+                "name": "period",
+                "required": False,
+                "in": "query",
+                "description": (
+                    "Only sales created in this named range "
+                    "(Africa/Lagos day boundaries)."
+                ),
+                "schema": {"type": "string", "enum": _SALE_PERIODS},
+            },
+        ]
 
 
 class _ApprovalParams(serializers.Serializer):

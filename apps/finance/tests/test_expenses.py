@@ -130,3 +130,43 @@ class TestExpenseApi:
 
         other = ExpenseFactory(branch=BranchFactory(code="VS55"))
         assert login_as(owner).get(f"{EXPENSES}{other.id}/").status_code == 404
+
+
+class TestExpenseDateRangeFilter:
+    """The Expenses page's "From"/"To" date pickers send ?date_from=/?date_to=
+    (src/app/(app)/expenses/page.tsx) — they must actually filter."""
+
+    def test_date_from_excludes_earlier_expenses(self, login_as, owner, branch):
+        ExpenseFactory(branch=branch, expense_date="2026-08-01")
+        in_range = ExpenseFactory(branch=branch, expense_date="2026-08-15")
+        body = login_as(owner).get(f"{EXPENSES}?date_from=2026-08-10").json()
+        assert {r["id"] for r in body["results"]} == {str(in_range.id)}
+
+    def test_date_to_excludes_later_expenses(self, login_as, owner, branch):
+        in_range = ExpenseFactory(branch=branch, expense_date="2026-08-01")
+        ExpenseFactory(branch=branch, expense_date="2026-08-15")
+        body = login_as(owner).get(f"{EXPENSES}?date_to=2026-08-10").json()
+        assert {r["id"] for r in body["results"]} == {str(in_range.id)}
+
+    def test_date_from_and_date_to_combine_as_an_inclusive_range(
+        self, login_as, owner, branch
+    ):
+        ExpenseFactory(branch=branch, expense_date="2026-07-31")
+        edge_start = ExpenseFactory(branch=branch, expense_date="2026-08-01")
+        edge_end = ExpenseFactory(branch=branch, expense_date="2026-08-31")
+        ExpenseFactory(branch=branch, expense_date="2026-09-01")
+        body = (
+            login_as(owner)
+            .get(f"{EXPENSES}?date_from=2026-08-01&date_to=2026-08-31")
+            .json()
+        )
+        assert {r["id"] for r in body["results"]} == {
+            str(edge_start.id),
+            str(edge_end.id),
+        }
+
+    def test_invalid_date_is_a_validation_error(self, login_as, owner, branch):
+        ExpenseFactory(branch=branch)
+        res = login_as(owner).get(f"{EXPENSES}?date_from=not-a-date")
+        assert res.status_code == 400
+        assert res.json()["code"] == "validation_error"

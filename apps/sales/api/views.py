@@ -1,7 +1,7 @@
 from django.http import HttpResponse
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from rest_framework import mixins, status, viewsets
+from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -13,6 +13,7 @@ from apps.sales.api.discount_serializers import (
     DraftCreateSerializer,
     FinaliseDraftSerializer,
 )
+from apps.sales.api.list_filters import SalePeriodFilterBackend
 from apps.sales.api.return_serializers import (
     ApprovalRequestSerializer,
     ReturnRequestCreateSerializer,
@@ -51,6 +52,14 @@ class SaleViewSet(
 ):
     permission_classes = [IsAuthenticatedAndMFAVerified]
     throttle_scope = "sales_write"
+    filter_backends = [
+        SalePeriodFilterBackend,
+        filters.SearchFilter,
+        filters.OrderingFilter,
+    ]
+    # The global SearchFilter default is a no-op without this (frontend's
+    # "Receipt or customer" search box on /sales otherwise did nothing).
+    search_fields = ["receipt_number", "customer__name"]
     ordering = ["-created_at"]
     # Real scoping is in get_queryset(); this only lets the schema type {id}.
     queryset = Sale.objects.none()

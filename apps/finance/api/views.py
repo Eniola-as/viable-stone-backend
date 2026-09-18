@@ -1,6 +1,6 @@
 from django.db.models import Sum
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import viewsets
+from rest_framework import filters, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import MethodNotAllowed
 from rest_framework.response import Response
@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from apps.core.mixins import AuditCreateUpdateMixin, BranchScopedQuerysetMixin
 from apps.core.money import to_money
 from apps.core.permissions import IsOwner
+from apps.finance.api.list_filters import ExpenseDateRangeFilterBackend
 from apps.finance.api.serializers import (
     BestSellerSerializer,
     ExpenseCategorySerializer,
@@ -67,6 +68,11 @@ class ExpenseViewSet(BranchScopedQuerysetMixin, viewsets.ModelViewSet):
     serializer_class = ExpenseSerializer
     permission_classes = [IsOwner]
     queryset = Expense.objects.select_related("category", "created_by")
+    filter_backends = [
+        ExpenseDateRangeFilterBackend,
+        filters.SearchFilter,
+        filters.OrderingFilter,
+    ]
     search_fields = ["description", "category__name"]
     ordering = ["-expense_date"]
     http_method_names = _NO_DELETE

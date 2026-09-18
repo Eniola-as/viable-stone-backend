@@ -1,5 +1,5 @@
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import mixins, viewsets
+from rest_framework import filters, mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
@@ -75,6 +75,9 @@ class RestockViewSet(BranchScopedQuerysetMixin, viewsets.ModelViewSet):
         "supplier", "created_by"
     ).prefetch_related("items__variant")
     http_method_names = ["get", "post", "put", "patch", "delete", "head", "options"]
+    # The global SearchFilter default is a no-op without this (frontend's
+    # "Search supplier or invoice" box on /restocks otherwise did nothing).
+    search_fields = ["supplier__name", "supplier_invoice_number"]
     ordering = ["-date"]
 
     def get_serializer_class(self):
@@ -122,12 +125,25 @@ class RestockViewSet(BranchScopedQuerysetMixin, viewsets.ModelViewSet):
 
 
 @extend_schema_view(
-    list=extend_schema(summary="Current stock balances", tags=["Inventory"]),
+    list=extend_schema(
+        summary="Current stock balances",
+        description=(
+            "Branch stock. Cashiers see quantity + selling price; an owner also "
+            "sees weighted-average cost and stock value. `?search=` matches the "
+            "variant SKU and product name; `?ordering=` accepts `quantity` / "
+            "`variant__sku` (prefix `-` to reverse), default `variant__sku`."
+        ),
+        tags=["Inventory"],
+    ),
 )
 class InventoryViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     """Branch stock. Cashiers see quantity + price; owner also sees cost."""
 
     queryset = None  # set via get_queryset
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ["variant__sku", "variant__product__name"]
+    ordering_fields = ["quantity", "variant__sku"]
+    ordering = ["variant__sku"]
 
     def get_serializer_class(self):
         if getattr(self.request.user, "is_owner", False):
@@ -147,13 +163,14 @@ class InventoryViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         description=(
             "Branch balances at or below each variant's low-stock level. "
             "Paginated. Cashiers get quantity + price; an owner also gets cost "
-            "fields at runtime (the schema documents the guaranteed subset)."
+            "fields at runtime (the schema documents the guaranteed subset). "
+            "`?search=` / `?ordering=` behave as on the list."
         ),
         tags=["Inventory"],
     )
     @action(detail=False, url_path="low-stock")
     def low_stock(self, request):
-        queryset = low_stock_for_branch(request.user.branch_id)
+        queryset = self.filter_queryset(low_stock_for_branch(request.user.branch_id))
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page or queryset, many=True)
         if page is not None:

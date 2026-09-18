@@ -1,6 +1,8 @@
 import uuid
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 
 from apps.accounts.tests.factories import BranchFactory, EmployeeFactory, OwnerFactory
 from apps.sales.models import Customer, Sale
@@ -164,6 +166,110 @@ class TestSaleVisibility:
         emp = EmployeeFactory(branch=branch)
         sale = self._make_sale(branch, emp, owner)
         assert login_as(owner).delete(f"{SALES}{sale.id}/").status_code == 405
+
+
+class TestSaleSearch:
+    """The frontend's sales history page has a "Receipt or customer" search box
+    (src/app/(app)/sales/page.tsx) — it must actually filter (DRF's SearchFilter
+    is a silent no-op without search_fields)."""
+
+    def _sale(self, branch, cashier, owner, *, customer_name=None):
+        variant = stocked_variant(branch, owner, price="500.00", quantity=20)
+        customer = (
+            Customer.objects.create(branch=branch, name=customer_name)
+            if customer_name
+            else None
+        )
+        return create_sale(
+            branch=branch,
+            cashier=cashier,
+            cart=[CartLine(variant_id=variant.id, quantity=1)],
+            payments=[
+                PaymentLine(method="CASH", amount="500.00", tendered_amount="500.00")
+            ],
+            client_sale_id=uuid.uuid4(),
+            customer=customer,
+        )
+
+    def test_search_matches_receipt_number(self, login_as, branch, owner):
+        target = self._sale(branch, owner, owner)
+        self._sale(branch, owner, owner)
+
+        body = login_as(owner).get(f"{SALES}?search={target.receipt_number}").json()
+        assert {r["id"] for r in body["results"]} == {str(target.id)}
+
+    def test_search_matches_customer_name(self, login_as, branch, owner):
+        target = self._sale(branch, owner, owner, customer_name="Adaeze Okafor")
+        self._sale(branch, owner, owner, customer_name="Chidi Eze")
+
+        body = login_as(owner).get(f"{SALES}?search=adaeze").json()
+        assert {r["id"] for r in body["results"]} == {str(target.id)}
+
+
+class TestSalePeriodFilter:
+    """The cashier dashboard's "My sales" tile has a Today/Week/Month control
+    (src/app/(app)/dashboard/page.tsx) — /sales/ must actually support
+    ?period= for it to have any effect.
+
+    Dates are built relative to the real "now" (never frozen) — DRF's
+    throttle timer and freezegun don't mix, so every other API-level test in
+    this module avoids freeze_time around the actual request too."""
+
+    def _sale_backdated(self, branch, cashier, owner, created_at):
+        variant = stocked_variant(branch, owner, price="500.00", quantity=20)
+        sale = create_sale(
+            branch=branch,
+            cashier=cashier,
+            cart=[CartLine(variant_id=variant.id, quantity=1)],
+            payments=[
+                PaymentLine(method="CASH", amount="500.00", tendered_amount="500.00")
+            ],
+            client_sale_id=uuid.uuid4(),
+        )
+        Sale.objects.filter(pk=sale.pk).update(created_at=created_at)
+        return sale
+
+    def test_period_today_excludes_an_earlier_sale(self, login_as, branch, owner):
+        now = timezone.now()
+        self._sale_backdated(branch, owner, owner, now - timedelta(days=3))
+        today_sale = self._sale_backdated(branch, owner, owner, now)
+
+        body = login_as(owner).get(f"{SALES}?period=today").json()
+        assert {r["id"] for r in body["results"]} == {str(today_sale.id)}
+
+    def test_period_week_excludes_a_sale_from_over_a_week_ago(
+        self, login_as, branch, owner
+    ):
+        now = timezone.now()
+        self._sale_backdated(branch, owner, owner, now - timedelta(days=8))
+        this_week_sale = self._sale_backdated(branch, owner, owner, now)
+
+        body = login_as(owner).get(f"{SALES}?period=week").json()
+        assert {r["id"] for r in body["results"]} == {str(this_week_sale.id)}
+
+    def test_period_month_excludes_a_sale_from_over_a_month_ago(
+        self, login_as, branch, owner
+    ):
+        now = timezone.now()
+        self._sale_backdated(branch, owner, owner, now - timedelta(days=35))
+        this_month_sale = self._sale_backdated(branch, owner, owner, now)
+
+        body = login_as(owner).get(f"{SALES}?period=month").json()
+        assert {r["id"] for r in body["results"]} == {str(this_month_sale.id)}
+
+    def test_invalid_period_is_a_validation_error(self, login_as, owner):
+        res = login_as(owner).get(f"{SALES}?period=nope")
+        assert res.status_code == 400
+        assert res.json()["code"] == "validation_error"
+
+    def test_period_composes_with_cashier_scoping(self, login_as, branch, owner):
+        now = timezone.now()
+        cashier = EmployeeFactory(branch=branch)
+        mine = self._sale_backdated(branch, cashier, owner, now)
+        self._sale_backdated(branch, owner, owner, now)
+
+        body = login_as(cashier).get(f"{SALES}?period=today").json()
+        assert {r["id"] for r in body["results"]} == {str(mine.id)}
 
 
 class TestCustomerApi:

@@ -161,3 +161,56 @@ class TestOpenAPI:
             for p in schema["paths"]["/api/v1/approvals/"]["get"]["parameters"]
         }
         assert {"status", "request_type"} <= params
+
+
+class TestSearchFilter:
+    """`?search=` is wired into filter_backends but had no search_fields — a
+    silent no-op the frontend's search box could not have caught by itself."""
+
+    def test_search_matches_the_requester_username(
+        self, login_as, owner, branch, seeded
+    ):
+        cashier, rows = seeded
+        other_cashier = EmployeeFactory(branch=branch)
+        _mk(
+            branch,
+            other_cashier,
+            request_type=ApprovalType.DISCOUNT,
+            status=ApprovalStatus.PENDING,
+        )
+        body = login_as(owner).get(f"{APPROVALS}?search={cashier.username}").json()
+        ids = {r["id"] for r in body["results"]}
+        assert ids == {str(r.id) for r in rows.values()}
+
+    def test_search_matches_the_reason_text(self, login_as, owner, branch, seeded):
+        cashier, _rows = seeded
+        distinctive = ApprovalRequest.objects.create(
+            branch=branch,
+            request_type=ApprovalType.DISCOUNT,
+            status=ApprovalStatus.PENDING,
+            requested_by=cashier,
+            reason="Loyal customer, ten years buying paint here",
+        )
+        body = login_as(owner).get(f"{APPROVALS}?search=loyal customer").json()
+        assert {r["id"] for r in body["results"]} == {str(distinctive.id)}
+
+    def test_search_composes_with_the_status_filter(
+        self, login_as, owner, branch, seeded
+    ):
+        cashier, rows = seeded
+        other_cashier = EmployeeFactory(branch=branch)
+        _mk(
+            branch,
+            other_cashier,
+            request_type=ApprovalType.DISCOUNT,
+            status=ApprovalStatus.PENDING,
+        )
+        body = (
+            login_as(owner)
+            .get(f"{APPROVALS}?search={cashier.username}&status=PENDING")
+            .json()
+        )
+        assert {r["id"] for r in body["results"]} == {
+            str(rows["pending_discount"].id),
+            str(rows["pending_return"].id),
+        }
