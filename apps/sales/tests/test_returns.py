@@ -506,3 +506,47 @@ class TestReceiptUnchanged:
         assert before["items"] == after["items"]
         assert before["total"] == after["total"]
         assert before["receipt_number"] == after["receipt_number"]
+
+
+class TestReturnsListPerformance:
+    """`SaleReturnReadSerializer.get_items()` reads `original_sale_item.
+    sku_snapshot` / `product_name_snapshot` per item — an unprefetched FK
+    traversal, so `/returns/` cost one extra query per return (each with one
+    item in these tests). The viewset must prefetch `items__original_sale_item`."""
+
+    RETURNS = "/api/v1/returns/"
+
+    def _approved_return(self, branch, owner, *, price):
+        sale, _v, item = _completed_sale(branch, owner, price=price, qty=2)
+        req = _request(sale, owner, item, 1)
+        return approve_return(
+            approval=req,
+            owner=owner,
+            lines=[
+                ApprovedLine(
+                    sale_item_id=item.id,
+                    quantity=1,
+                    condition=ReturnCondition.RESELLABLE,
+                )
+            ],
+            refunds=[RefundLine(method="CASH", amount=Decimal(price))],
+        )
+
+    def test_returns_list_query_count_is_constant(
+        self, login_as, owner, branch, django_assert_max_num_queries
+    ):
+        for _ in range(2):
+            self._approved_return(branch, owner, price="1000.00")
+        oc = login_as(owner)
+        oc.get(self.RETURNS)  # warm-up: see the products list test for why
+        with django_assert_max_num_queries(50) as ctx:
+            r1 = oc.get(self.RETURNS)
+        assert r1.status_code == 200
+        baseline = len(ctx.captured_queries)
+
+        for _ in range(4):
+            self._approved_return(branch, owner, price="2000.00")
+        with django_assert_max_num_queries(baseline) as ctx2:
+            r2 = oc.get(self.RETURNS)
+        assert r2.json()["count"] > r1.json()["count"]
+        assert len(ctx2.captured_queries) == baseline

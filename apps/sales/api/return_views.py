@@ -1,3 +1,4 @@
+from django.db.models import Prefetch
 from drf_spectacular.utils import (
     PolymorphicProxySerializer,
     extend_schema,
@@ -21,6 +22,7 @@ from apps.sales.models import (
     ApprovalStatus,
     ApprovalType,
     SaleReturn,
+    SaleReturnItem,
 )
 from apps.sales.services.discounts import approve_discount, reject_discount
 from apps.sales.services.returns import (
@@ -69,6 +71,10 @@ class ApprovalViewSet(
         filters.SearchFilter,
         filters.OrderingFilter,
     ]
+    # SearchFilter is a silent no-op without this — it doesn't warn or error,
+    # it just returns the unfiltered queryset (caught live: the frontend's
+    # "Search approval requests" box did nothing).
+    search_fields = ["requested_by__username", "reason"]
     ordering = ["-created_at"]
 
     def get_queryset(self):
@@ -138,7 +144,8 @@ class ApprovalViewSet(
             request=request,
         )
         return Response(
-            SaleReturnReadSerializer(sale_return).data, status=status.HTTP_200_OK
+            SaleReturnReadSerializer(sale_return, context={"request": request}).data,
+            status=status.HTTP_200_OK,
         )
 
     @extend_schema(
@@ -175,7 +182,13 @@ class SaleReturnViewSet(
     permission_classes = [IsAuthenticatedAndMFAVerified]
     queryset = SaleReturn.objects.select_related(
         "approval", "approved_by"
-    ).prefetch_related("items", "refunds")
+    ).prefetch_related(
+        Prefetch(
+            "items",
+            queryset=SaleReturnItem.objects.select_related("original_sale_item"),
+        ),
+        "refunds",
+    )
     ordering = ["-created_at"]
 
     def get_queryset(self):

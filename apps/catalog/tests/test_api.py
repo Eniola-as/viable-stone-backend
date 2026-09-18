@@ -88,6 +88,57 @@ class TestVariantSearchAndPricing:
         assert res.status_code == 200
         assert res.json()["amount"] == "2999.99"
 
+
+class TestListPerformance:
+    """`current_price()` used to run one extra, unprefetched query per variant
+    it was asked about — invisible with a handful of demo rows, ~1 extra query
+    per variant at any real catalogue size. Both endpoints must prefetch
+    ``price_history`` and `current_price()` must use that cache instead of
+    querying `PriceHistory` fresh each time."""
+
+    def test_products_list_query_count_is_constant(
+        self, login_as, owner, branch, django_assert_max_num_queries
+    ):
+        for _ in range(2):
+            variant = ProductVariantFactory(product__branch=branch)
+            set_active_price(variant=variant, amount="1000.00", changed_by=owner)
+        oc = login_as(owner)
+        oc.get(PRODUCTS)  # warm-up: the first authenticated request also
+        # writes `last_activity_at`, which would otherwise look like N+1 noise
+        with django_assert_max_num_queries(50) as ctx:
+            r1 = oc.get(PRODUCTS)
+        assert r1.status_code == 200
+        baseline = len(ctx.captured_queries)
+
+        for _ in range(6):
+            variant = ProductVariantFactory(product__branch=branch)
+            set_active_price(variant=variant, amount="2000.00", changed_by=owner)
+        with django_assert_max_num_queries(baseline) as ctx2:
+            r2 = oc.get(PRODUCTS)
+        assert r2.json()["count"] > r1.json()["count"]
+        assert len(ctx2.captured_queries) == baseline
+
+    def test_variants_list_query_count_is_constant(
+        self, login_as, owner, branch, django_assert_max_num_queries
+    ):
+        for _ in range(2):
+            variant = ProductVariantFactory(product__branch=branch)
+            set_active_price(variant=variant, amount="1000.00", changed_by=owner)
+        oc = login_as(owner)
+        oc.get(VARIANTS)  # warm-up: see the comment in the products test above
+        with django_assert_max_num_queries(50) as ctx:
+            r1 = oc.get(VARIANTS)
+        assert r1.status_code == 200
+        baseline = len(ctx.captured_queries)
+
+        for _ in range(6):
+            variant = ProductVariantFactory(product__branch=branch)
+            set_active_price(variant=variant, amount="2000.00", changed_by=owner)
+        with django_assert_max_num_queries(baseline) as ctx2:
+            r2 = oc.get(VARIANTS)
+        assert r2.json()["count"] > r1.json()["count"]
+        assert len(ctx2.captured_queries) == baseline
+
     def test_employee_cannot_set_price(self, login_as, branch):
         emp = EmployeeFactory(branch=branch)
         variant = ProductVariantFactory(product__branch=branch, product__is_active=True)

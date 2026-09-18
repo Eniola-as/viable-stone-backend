@@ -114,7 +114,7 @@ class BrandViewSet(_CatalogueViewSet):
 )
 class ProductViewSet(_CatalogueViewSet):
     queryset = Product.objects.select_related("brand", "category").prefetch_related(
-        "variants"
+        "variants", "variants__price_history"
     )
     filter_backends = [
         ProductFilterBackend,
@@ -181,7 +181,7 @@ class ProductVariantViewSet(AuditCreateUpdateMixin, viewsets.ModelViewSet):
     http_method_names = _CATALOGUE_METHODS
     queryset = ProductVariant.objects.select_related(
         "product", "product__brand", "product__category"
-    )
+    ).prefetch_related("price_history")
     search_fields = [
         "product__name",
         "sku",

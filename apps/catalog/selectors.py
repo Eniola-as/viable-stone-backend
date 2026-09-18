@@ -6,6 +6,18 @@ from apps.catalog.models import PriceHistory, Product, ProductVariant
 
 
 def current_price(variant: ProductVariant) -> PriceHistory | None:
+    """The variant's open (``valid_to is None``) price row, if any.
+
+    List views serialize many variants at once and prefetch each one's
+    ``price_history`` for exactly this — read the cache Django already
+    populated instead of running one more query per variant (was a real N+1:
+    a page of 25 variants cost 25 extra queries here alone). Falls back to a
+    direct query for the single-variant callers (checkout, discounts, sales)
+    that never prefetch it.
+    """
+    if "price_history" in getattr(variant, "_prefetched_objects_cache", {}):
+        open_rows = [r for r in variant.price_history.all() if r.valid_to is None]
+        return max(open_rows, key=lambda r: r.valid_from, default=None)
     return (
         PriceHistory.objects.filter(variant=variant, valid_to__isnull=True)
         .order_by("-valid_from")

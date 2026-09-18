@@ -12,6 +12,7 @@ def balances_for_branch(branch_id):
         InventoryBalance.objects.select_related(
             "variant", "variant__product", "variant__product__brand"
         )
+        .prefetch_related("variant__price_history")
         .filter(branch_id=branch_id)
         .order_by("variant__sku")
     )
