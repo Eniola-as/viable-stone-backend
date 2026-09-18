@@ -42,6 +42,14 @@ MEDIA_ROOT = PRIVATE_MEDIA_ROOT
 CORS_ALLOWED_ORIGINS = ["http://localhost:3000"]
 CSRF_TRUSTED_ORIGINS = ["http://localhost:3000"]
 
+# Push must default to disabled regardless of the developer's local `.env` —
+# tests that want it on use the `_PUSH_ON` override_settings in
+# apps/notifications/tests/test_webpush.py, never ambient config.
+VAPID_PUBLIC_KEY = ""
+VAPID_PRIVATE_KEY = ""
+VAPID_ADMIN_EMAIL = ""
+PUSH_ENABLED = False
+
 # Keep the configured PostgreSQL connection; Django prefixes the name with
 # ``test_``. Allow a CI override.
 DATABASES["default"]["TEST"] = {
