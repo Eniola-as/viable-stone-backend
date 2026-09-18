@@ -44,6 +44,20 @@ class SupplierSerializer(ControlCharSafeModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
+    def validate_name(self, value):
+        # Two suppliers with the same name (case-insensitively) on one branch
+        # are indistinguishable in every picker that lists them by name alone
+        # (e.g. Restocking) — matches Category/Brand's own branch+name rule.
+        branch = self.context["request"].user.branch
+        qs = Supplier.objects.filter(branch=branch, name__iexact=value)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(
+                "A supplier with this name already exists."
+            )
+        return value
+
 
 # --- Restock ------------------------------------------------------------- #
 
@@ -177,16 +191,22 @@ class _BaseBalanceSerializer(ControlCharSafeModelSerializer):
         source="variant.low_stock_level", read_only=True
     )
     is_low = serializers.SerializerMethodField()
+    # Selling price — shown to cashier and owner alike (the owner also gets cost
+    # via the owner serializer). ``null`` when no active price is set.
+    price = serializers.SerializerMethodField()
 
     def get_is_low(self, balance) -> bool:
         level = balance.variant.low_stock_level
         return level > 0 and balance.quantity <= level
 
+    @extend_schema_field(_MONEY_FIELD)
+    def get_price(self, balance):
+        row = current_price(balance.variant)
+        return str(row.amount) if row else None
+
 
 class InventoryBalanceEmployeeSerializer(_BaseBalanceSerializer):
     """Cashier view: quantity + selling price, never cost."""
-
-    price = serializers.SerializerMethodField()
 
     class Meta:
         model = InventoryBalance
@@ -204,14 +224,9 @@ class InventoryBalanceEmployeeSerializer(_BaseBalanceSerializer):
         ]
         read_only_fields = fields
 
-    @extend_schema_field(_MONEY_FIELD)
-    def get_price(self, balance):
-        row = current_price(balance.variant)
-        return str(row.amount) if row else None
-
 
 class InventoryBalanceOwnerSerializer(_BaseBalanceSerializer):
-    """Owner view: adds weighted-average cost and stock value."""
+    """Owner view: selling price plus weighted-average cost and stock value."""
 
     stock_value = serializers.SerializerMethodField()
 
@@ -224,6 +239,7 @@ class InventoryBalanceOwnerSerializer(_BaseBalanceSerializer):
             "product_name",
             "variant_description",
             "quantity",
+            "price",
             "average_unit_cost",
             "stock_value",
             "low_stock_level",
@@ -240,6 +256,11 @@ class InventoryBalanceOwnerSerializer(_BaseBalanceSerializer):
 
 class StockMovementSerializer(ControlCharSafeModelSerializer):
     variant_sku = serializers.CharField(source="variant.sku", read_only=True)
+    # ``created_by`` is only a user id — the ledger UI needs a human name, not
+    # a UUID. ``null`` when the actor was never set (e.g. system-run scripts).
+    created_by_username = serializers.CharField(
+        source="created_by.username", read_only=True, default=None, allow_null=True
+    )
 
     class Meta:
         model = StockMovement
@@ -254,6 +275,7 @@ class StockMovementSerializer(ControlCharSafeModelSerializer):
             "reference_id",
             "reason",
             "created_by",
+            "created_by_username",
             "created_at",
         ]
         read_only_fields = fields

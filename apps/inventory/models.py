@@ -2,6 +2,7 @@
 
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 
 from apps.core.models import BaseModel, UUIDModel
 
@@ -47,6 +48,11 @@ class Supplier(BaseModel):
     class Meta:
         ordering = ["name"]
         indexes = [models.Index(fields=["branch", "is_active"])]
+        constraints = [
+            models.UniqueConstraint(
+                "branch", Lower("name"), name="supplier_branch_name_ci_unique"
+            ),
+        ]
 
     def __str__(self):
         return self.name
