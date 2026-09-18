@@ -163,18 +163,31 @@ def issue_offline_authorization(
     version = OfflineDeviceAuthorization.objects.filter(branch=branch).count() + 1
     snapshot = build_catalogue_snapshot(branch=branch, version=version)
 
-    authorization = OfflineDeviceAuthorization.objects.create(
-        branch=branch,
-        device=device,
-        cashier=cashier,
-        authorized_by=owner,
-        snapshot_version=version,
-        snapshot=snapshot,
-        signed_token="",
-        issued_at=now,
-        expires_at=expires_at,
-        status=OfflineAuthorizationStatus.ACTIVE,
-    )
+    # Savepoint: the pre-check above only locks rows that already exist, so two
+    # concurrent requests can both pass it before either commits (same race the
+    # RegisteredDevice registration endpoint guards against). Both constraints
+    # (one ACTIVE per branch; unique branch+version, itself racy) land on this
+    # one INSERT — roll back to the savepoint and report the same clean
+    # conflict rather than letting a raw IntegrityError become a 500.
+    try:
+        with transaction.atomic():
+            authorization = OfflineDeviceAuthorization.objects.create(
+                branch=branch,
+                device=device,
+                cashier=cashier,
+                authorized_by=owner,
+                snapshot_version=version,
+                snapshot=snapshot,
+                signed_token="",
+                issued_at=now,
+                expires_at=expires_at,
+                status=OfflineAuthorizationStatus.ACTIVE,
+            )
+    except IntegrityError as err:
+        raise Conflict(
+            "This branch already has an active offline session.",
+            code="offline_session_active",
+        ) from err
     token = sign_authorization_package(
         snapshot=snapshot,
         branch_id=branch.id,

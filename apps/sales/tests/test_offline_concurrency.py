@@ -8,13 +8,20 @@ import pytest
 from django.db import connection
 from django.utils import timezone
 
-from apps.accounts.models import OfflineDeviceAuthorization
+from apps.accounts.models import (
+    Branch,
+    OfflineAuthorizationStatus,
+    OfflineDeviceAuthorization,
+    RegisteredDevice,
+    User,
+)
 from apps.accounts.tests.factories import (
     BranchFactory,
     EmployeeFactory,
     OwnerFactory,
     RegisteredDeviceFactory,
 )
+from apps.core.exceptions import Conflict
 from apps.inventory.models import InventoryBalance, MovementType, StockMovement
 from apps.sales.models import OfflineSaleSyncRecord, OfflineSyncOutcome, Payment, Sale
 from apps.sales.services.offline import (
@@ -70,6 +77,55 @@ def _setup(qty):
         owner=owner,
     )
     return branch, variant, auth
+
+
+def _issue(branch_id, owner_id, device_id, cashier_id):
+    connection.close()
+    try:
+        issue_offline_authorization(
+            branch=Branch.objects.get(pk=branch_id),
+            device=RegisteredDevice.objects.get(pk=device_id),
+            cashier=User.objects.get(pk=cashier_id),
+            owner=User.objects.get(pk=owner_id),
+        )
+        return "ok"
+    except Conflict:
+        return "conflict"
+    finally:
+        connection.close()
+
+
+def test_concurrent_open_session_requests_activate_exactly_one_authorization():
+    """The 'Open session' button races the same way 'Register device' does
+    (both are owner-clicked MFA actions the shared Button loading bug could
+    double-submit). RegisteredDevice's create() catches IntegrityError and
+    converts it to a clean 409 (offline_views.py) — issue_offline_authorization
+    does not, even though OfflineDeviceAuthorization has the identical
+    one-ACTIVE-per-branch unique constraint. select_for_update() on a query
+    that currently matches zero rows locks nothing, so two concurrent
+    transactions can both pass the "no active session" check before either
+    commits."""
+    branch = BranchFactory()
+    owner = OwnerFactory(branch=branch)
+    device = RegisteredDeviceFactory(branch=branch)
+    cashier = EmployeeFactory(branch=branch)
+    stocked_variant(branch, owner, price="1000.00", quantity=5)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = sorted(
+            pool.map(
+                lambda _: _issue(branch.id, owner.id, device.id, cashier.id),
+                range(2),
+            )
+        )
+
+    assert results == ["conflict", "ok"]
+    assert (
+        OfflineDeviceAuthorization.objects.filter(
+            branch=branch, status=OfflineAuthorizationStatus.ACTIVE
+        ).count()
+        == 1
+    )
 
 
 def test_concurrent_identical_batches_create_exactly_one_sale():
