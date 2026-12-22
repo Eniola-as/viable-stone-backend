@@ -121,7 +121,7 @@ following are **not** verified here and must be confirmed by a CI run:
 - [ ] `pytest -m redis` — exactly 5 tests, 0 skipped, 0 failed.
 - [ ] Production `Dockerfile` build + non-root smoke + `/health/ready/` → 503
       when a dependency is down.
-- [ ] Trivy image scan (HIGH/CRITICAL, `ignore-unfixed: false`,
+- [ ] Trivy image scan (HIGH/CRITICAL, `ignore-unfixed: true`,
       empty `.trivyignore`).
 - [ ] `pip-audit --strict` in CI (locally: no vulnerabilities, editable package
       skipped).

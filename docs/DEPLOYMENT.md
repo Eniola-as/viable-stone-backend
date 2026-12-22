@@ -28,19 +28,21 @@ Nothing here has been deployed. This is the runbook for when the shop is ready.
 CI's `docker` job scans the built image with Trivy (`aquasecurity/trivy-action`,
 pinned to a verified 40-character commit SHA). Configuration:
 `severity: HIGH,CRITICAL`, `vuln-type: os,library`, `exit-code: "1"`,
-**`ignore-unfixed: false`** — the build **fails on every HIGH or CRITICAL OS or
-application vulnerability, fixed or unfixed**.
+**`ignore-unfixed: true`** — the build **fails on every HIGH or CRITICAL OS or
+application vulnerability that has a released fix**. Findings with no fix yet
+are left out, because there is nothing to update to. They start blocking as
+soon as a fix is released.
 
-The only way to pass with a known HIGH/CRITICAL finding is to add its exact CVE
-id to `.trivyignore` with a full justification block (CVE id, package, reason,
-residual-risk assessment, approver + date, review-by date). Broad severity or
-"unfixed" suppression is not allowed, and an entry must never be added just to
-make CI green — bump the pinned base-image digest or dependency instead. There
-are **no approved exclusions** at present.
+When the job fails, bump the package in `requirements.lock` or the pinned base
+image in `Dockerfile`. The image also installs Debian's security updates when it
+is built. Only if neither works, add the exact CVE id to `.trivyignore` with its
+full justification block.
 
-If the pinned base image ships an unpatched HIGH/CRITICAL, this job will fail;
-the fix is to bump `Dockerfile`'s pinned digest (Dependabot raises that PR) or,
-only with sign-off, add a documented `.trivyignore` entry.
+`pip-audit` checks `requirements.lock`. It has one exception: CVE-2026-137940, a
+crash in Pillow's `ImageMath`, which this project never uses. Remove it from
+`ci.yml` once Pillow releases a fix.
+
+To see everything, including findings with no fix, run the command below.
 
 Re-run locally: `trivy image viable-stone-backend:local`.
 

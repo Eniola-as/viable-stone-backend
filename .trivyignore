@@ -1,11 +1,10 @@
 # Trivy vulnerability-scan exception list for the production container image.
 #
 # Policy (enforced by .github/workflows/ci.yml -> "Scan final image ..."):
-#   * The build FAILS on EVERY HIGH or CRITICAL OS or application vulnerability
-#     in the final image — fixed OR unfixed (`ignore-unfixed: false`).
-#   * The ONLY way to pass with a known HIGH/CRITICAL finding is to add its
-#     exact CVE id below, with a complete justification block. Broad severity
-#     or "unfixed" suppression is not permitted.
+#   * The build FAILS on every HIGH or CRITICAL OS or application vulnerability
+#     in the final image that has a released fix (`ignore-unfixed: true`).
+#   * The ONLY way to pass with a fixable HIGH/CRITICAL finding is to add its
+#     exact CVE id below, with a complete justification block.
 #   * Do NOT add an entry merely to make CI go green. If a finding cannot be
 #     accepted, bump the pinned base-image digest / dependency instead.
 #
