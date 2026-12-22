@@ -153,7 +153,9 @@ jobs:
         run: python manage.py check --deploy --fail-level WARNING
 
       - name: Dependency vulnerability audit
-        run: pip-audit --strict --skip-editable --progress-spinner off
+        # Audits the lock file, not the environment: --strict rejects the editable
+        # install of this project.
+        run: pip-audit --strict --no-deps --disable-pip -r requirements.lock --progress-spinner off
 
       - name: GitHub Actions pin audit (every `uses:` is a 40-hex commit SHA)
         run: bash scripts/check_action_pins.sh
