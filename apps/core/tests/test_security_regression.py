@@ -97,6 +97,26 @@ class TestProductionSettingsModule:
         assert prod.LOGGING["handlers"]["console"]["formatter"] == "json"
 
 
+class TestHealthProbesOverPlainHttp:
+    """Only the two probes skip the HTTPS redirect; everything else keeps it."""
+
+    def test_only_the_probes_are_exempt(self, monkeypatch, client):
+        import sys
+
+        for key, value in _FULL_ENV.items():
+            monkeypatch.setenv(key, value)
+        sys.modules.pop("config.settings.production", None)
+        prod = importlib.import_module("config.settings.production")
+
+        with override_settings(
+            SECURE_SSL_REDIRECT=True,
+            SECURE_REDIRECT_EXEMPT=prod.SECURE_REDIRECT_EXEMPT,
+        ):
+            assert client.get("/api/v1/health/live/").status_code == 200
+            assert client.get("/api/v1/health/").status_code == 301
+            assert client.get("/api/v1/auth/me/").status_code == 301
+
+
 class TestCorsIsExact:
     def test_no_wildcard_credentialed_cors(self):
         from django.conf import settings

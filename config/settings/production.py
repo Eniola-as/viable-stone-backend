@@ -29,6 +29,9 @@ CORS_ALLOW_CREDENTIALS = True
 # Transport / cookie / proxy security                                         #
 # --------------------------------------------------------------------------- #
 SECURE_SSL_REDIRECT = env.bool("SECURE_SSL_REDIRECT", default=True)
+# Health probes come from inside the host over plain HTTP. Without this they get
+# a 301 to an HTTPS port nobody serves, and the container never turns healthy.
+SECURE_REDIRECT_EXEMPT = [r"^api/v1/health/(live|ready)/$"]
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
