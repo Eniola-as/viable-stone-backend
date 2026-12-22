@@ -21,7 +21,9 @@ RUN pip install --upgrade pip
 
 WORKDIR /app
 COPY requirements.lock ./
-RUN pip install --require-virtualenv -r requirements.lock
+# pip goes once the install is done; nothing in the running app needs it.
+RUN pip install --require-virtualenv -r requirements.lock \
+    && rm -rf /venv/lib/python3.13/site-packages/pip /venv/lib/python3.13/site-packages/pip-*.dist-info /venv/bin/pip /venv/bin/pip3*
 
 # --------------------------------------------------------------------------- #
 # Runtime — slim, non-root, runtime dependencies only                         #
